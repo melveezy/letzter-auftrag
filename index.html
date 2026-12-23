@@ -254,6 +254,24 @@ function burst(x, y, n = 24, cs = ['#ffd25e', '#d3203a', '#fff', '#6fe0b0']) { f
 
 /* ---------- sound: tiny synth, no audio files ---------- */
 let ac = null, out = null, hiss = null, motor = null, mute = false, music = '', playing = '', note = 0, nextAt = 0;
+let keep = null;
+/**
+ * iPhones treat web audio as "ambient" and silence it with the ringer switch. Asking for a playback session
+ * avoids that; older versions need a (silent) media element playing next to it.
+ */
+function unlockAudio() {
+  if (!ac) return;
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+  if (!navigator.audioSession && /iP(hone|ad|od)/.test(navigator.userAgent)) {
+    if (!keep) {
+      const n = 4000, b = new Uint8Array(44 + n).fill(128), v = new DataView(b.buffer), t = (o, q) => [...q].forEach((c, i) => { b[o + i] = c.charCodeAt(0); });
+      t(0, 'RIFF'); v.setUint32(4, 36 + n, true); t(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); t(36, 'data'); v.setUint32(40, n, true);
+      keep = new Audio(URL.createObjectURL(new Blob([b], { type: 'audio/wav' }))); keep.loop = true; keep.setAttribute('playsinline', '');
+    }
+    if (keep.paused) keep.play().catch(() => {});
+  }
+  if (ac.state !== 'running') ac.resume().catch(() => {});
+}
 /** Browsers only allow audio after a tap, so this runs from the start button. */
 function initAudio() {
   if (ac) return; const A = window.AudioContext || window.webkitAudioContext; if (!A) return; ac = new A();
@@ -671,7 +689,7 @@ function home() {
 }
 async function begin(n) {
   /* browsers only allow audio after a tap, so the context starts here */
-  try { initAudio(); ac.resume(); } catch {}
+  try { initAudio(); unlockAudio(); } catch (e) { console.error(e); }
   $('title').hidden = true; sfx.coin();
   if (!n) store.set(0);
   runLevel(n);
@@ -691,8 +709,8 @@ $('go').onclick = () => begin(store.get()); $('again').onclick = () => begin(0);
 $('replay').onclick = () => { store.set(0); home(); };
 $('snd').onclick = () => { mute = !mute; if (out) out.gain.value = mute ? 0 : 2.4; $('snd').className = mute ? 'off' : ''; };
 /* phones may pause audio, e.g. after a call; the next tap brings it back */
-addEventListener('pointerdown', () => { if (ac && ac.state !== 'running') ac.resume(); }, true);
-document.addEventListener('visibilitychange', () => { if (ac) document.hidden ? ac.suspend() : ac.resume(); });
+['pointerup', 'touchend', 'click'].forEach(e => addEventListener(e, unlockAudio, true)); // a touch only counts as permission once it is released
+document.addEventListener('visibilitychange', () => { if (!ac) return; if (document.hidden) { ac.suspend(); keep?.pause(); } else unlockAudio(); });
 
 function fit() { const b = $('stage'); if (!b.clientWidth) return; H = clamp(Math.round(W * b.clientHeight / b.clientWidth), 250, 400); cv.width = W; cv.height = H; main.imageSmoothingEnabled = false; placeLabels(); }
 /** Map names are HTML so they stay readable; the canvas only has 180 pixels. */
